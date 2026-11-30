@@ -222,6 +222,8 @@ A stream of changes as Server-Sent Events (`text/event-stream`). `share` is opti
 | `file.resolved` | `{"share", "file"}`: a choice was made |
 | `file.removed` | `{"share", "path"}` |
 | `share.state` | `{"share", "state"}` |
+| `share.removed` | `{"share"}`: this app no longer has access to that share |
+| `access.ended` | `{"message"}`: this app no longer has any access; the stream closes |
 
 `file` has the same shape as in `/files`. A comment line keeps the connection open every 15 seconds.
 
@@ -271,4 +273,5 @@ if f["ready"]:
 | 1.1 | 0.10.3 | Works without a key on the same machine. Network access over HTTPS with discovery (UDP 47880), pairing (`/pair`) or the share key. New: `/content`. |
 | 1.1 | 0.10.5 | Apps are network clients of a share: approved, listed and removed with the machines, per share. |
 | 1.1 | 0.10.7 | Invites: apps announce themselves (`VAULT-APP` on UDP 47880) and collect their invite with `/invite`. |
+| 1.2 | 0.10.11 | Removing an app takes effect at once: its open event streams end (`share.removed`, `access.ended`) and its holds in that share end. |
 | 1.2 | 0.10.9 | Access per share with an app code (`/redeem`), an invite or the share key. Asking for access (`/pair`) is gone: access is always given by the operator, for one share. |
