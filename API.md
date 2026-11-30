@@ -61,11 +61,12 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
    - Wrong codes count toward the attempt limit. After many wrong codes from anywhere, Vault cancels all open codes, so guessing does not pay.
 
    **b. Be invited.** Your app announces itself, and Vault invites it into a share like a machine.
-   - Make an ed25519 key pair once and keep it, plus a stable id for your app.
+   - Make an ed25519 key pair once and keep it. Your app's id is made from the public key:
+     `"app-"` + the first 8 bytes of SHA-256(raw 32-byte public key), as hex (for example `app-3f9a0c…`, 20 characters). Nobody can use your id without your key.
    - Every few seconds, send a UDP packet to port 47880 (broadcast, or directly to a Vault machine):
-     `VAULT-APP {"id":"my-app-1","name":"Media Server","pub":"<base64 ed25519 public key>"}`
-   - Your app then appears under **Nearby** in the *Machines* tab of each share, with **Invite**. The invite is for that one share. The first key announced for an id stays tied to it.
-   - Meanwhile, every few seconds, collect the invite: `POST /api/v1/invite` with `{"id":"my-app-1","ts":<unix ms>,"sig":"<base64 signature of vault-invite:my-app-1:<ts>>"}`.
+     `VAULT-APP {"name":"Media Server","pub":"<base64 ed25519 public key>"}` (an `id` in the packet is ignored).
+   - Your app then appears under **Nearby** in the *Machines* tab of each share, with **Invite**. The invite is for that one share.
+   - Meanwhile, every few seconds, collect the invite: `POST /api/v1/invite` with `{"id":"app-…","ts":<unix ms>,"sig":"<base64 signature of vault-invite:app-…:<ts>>"}`.
    - The answer is one of:
      - `{"status":"waiting"}`: no invite yet;
      - `{"status":"approved","key":"vlt_…"}`: your key, once;
@@ -76,6 +77,10 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
 
 **Limits**
 - 20 failed attempts per minute per address cause a pause of one minute (HTTP `429`).
+- The network API, discovery and announcements answer only nearby addresses: private ranges (10.x, 172.16–31.x, 192.168.x, fc00::/7), link-local, 100.64.0.0/10 (Tailscale and similar) and the subnets of the machine's own network ports. From the internet they do not answer.
+- Discovery and announcements: at most 4 packets per second per address. At most 4 announced apps per address are kept.
+- At most 8 open event streams and `wait` requests at once per app key, 128 in total (HTTP `429` above that).
+- At most 32 connections at once per address to the network API. Request headers up to 16 KB; a request must arrive within 10 seconds.
 
 **Requests and responses**
 - Every response is JSON, except `/content`.
@@ -275,6 +280,7 @@ if f["ready"]:
 | 1.1 | 0.10.3 | Works without a key on the same machine. Network access over HTTPS with discovery (UDP 47880), pairing (`/pair`) or the share key. New: `/content`. |
 | 1.1 | 0.10.5 | Apps are network clients of a share: approved, listed and removed with the machines, per share. |
 | 1.1 | 0.10.7 | Invites: apps announce themselves (`VAULT-APP` on UDP 47880) and collect their invite with `/invite`. |
+| 1.3 | 0.10.13 | Hardening. An announced app's id is made from its public key (the `id` in the packet is ignored). Network API and discovery answer only nearby addresses. Limits on connections, open event streams and waits, header size and slow clients. Event streams share one file list per second. |
 | 1.2 | 0.10.12 | Apps are in the share's signed member list: one key works on every machine of the share, and adding or removing an app reaches every machine. |
 | 1.2 | 0.10.11 | Removing an app takes effect at once: its open event streams end (`share.removed`, `access.ended`) and its holds in that share end. |
 | 1.2 | 0.10.9 | Access per share with an app code (`/redeem`), an invite or the share key. Asking for access (`/pair`) is gone: access is always given by the operator, for one share. |
