@@ -31,7 +31,7 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
   - Windows: `%APPDATA%\ShowSync\data\api.json`
 
   The folder keeps its old name so that existing installations keep their settings.
-- **Not from web pages.** Requests from a web page in a browser (they carry an `Origin` header) are refused without a key. A random website must not be able to read show files through the visitor's browser. A web-based player pairs like a remote app (below).
+- **Not from web pages.** Requests from a web page in a browser (they carry an `Origin` header) are refused without a key. A random website must not be able to read show files through the visitor's browser. A web-based player gets access like an app on another machine (below).
 
 ### An app on another machine
 
@@ -46,27 +46,23 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
 2. **Connect over HTTPS** to `https://<address>:47880/api/v1/…`. Each Vault machine has its own certificate, not issued by a public authority.
    - Check its SHA-256 fingerprint against the one from discovery and pin it, instead of accepting any certificate.
    - With curl, `-k` skips the check; fine for testing only.
-3. **Get access** in one of three ways.
+3. **Get access** in one of three ways. Each gives access to **one share**: the one the code, invite or key belongs to.
 
-   **a. Ask for access (pairing).** No key needed beforehand.
+   **a. App code.** The operator clicks **App code** in the *Machines* tab of a share; Vault shows six digits. The code is valid for 10 minutes and can be used once.
 
    ```bash
-   curl -k -X POST https://192.168.1.10:47880/api/v1/pair -d '{"app":"Resolume Arena"}'
-   # → {"request":"98532b5c…","code":"062411","status":"pending"}
+   curl -k -X POST https://192.168.1.10:47880/api/v1/redeem -d '{"code":"596231","app":"Resolume Arena"}'
+   # → {"key":"vlt_…","share":{"id":"fa0f89ca3b0f","name":"Breakout 1"}}
    ```
 
-   - Show the `code` in your app.
-   - To Vault your app is a network client of a share, just like a machine. Your request appears under **Requests** in the *Machines* tab of the shares, with the same code and the address. A host, admin or moderator clicks **Approve** (or Reject). The approval gives access to **that share**.
-   - Access to more shares: an approved app appears under **Nearby** in the other shares, where it can be added.
-   - Poll `GET /api/v1/pair/{request}` every second or two. On approval the answer contains your key, **once**: `{"status":"approved","key":"vlt_…"}`. Store it.
-   - From then on send it with every request: `Authorization: Bearer vlt_…`.
-   - The app is listed under **Apps** in the share's machine list, and the operator can remove it there.
+   - Store the key and send it with every request: `Authorization: Bearer vlt_…`.
+   - Wrong codes count toward the attempt limit. After many wrong codes from anywhere, Vault cancels all open codes, so guessing does not pay.
 
-   **b. Be invited.** Your app announces itself, and Vault invites it like a machine.
+   **b. Be invited.** Your app announces itself, and Vault invites it into a share like a machine.
    - Make an ed25519 key pair once and keep it, plus a stable id for your app.
    - Every few seconds, send a UDP packet to port 47880 (broadcast, or directly to a Vault machine):
      `VAULT-APP {"id":"my-app-1","name":"Media Server","pub":"<base64 ed25519 public key>"}`
-   - Your app then appears under **Nearby** in the *Machines* tab of each share, with **Invite**. The first key announced for an id stays tied to it.
+   - Your app then appears under **Nearby** in the *Machines* tab of each share, with **Invite**. The invite is for that one share. The first key announced for an id stays tied to it.
    - Meanwhile, every few seconds, collect the invite: `POST /api/v1/invite` with `{"id":"my-app-1","ts":<unix ms>,"sig":"<base64 signature of vault-invite:my-app-1:<ts>>"}`.
    - The answer is one of:
      - `{"status":"waiting"}`: no invite yet;
@@ -77,7 +73,6 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
    **c. Use the share key.** An app that has the share's network key (the key machines join with) can send it as `Authorization: Bearer <share key>`. It then sees that one share, like an extra machine. No approval is needed: whoever has the share key may join the share anyway.
 
 **Limits**
-- At most 10 open access requests, and 2 per address.
 - 20 failed attempts per minute per address cause a pause of one minute (HTTP `429`).
 
 **Requests and responses**
@@ -276,3 +271,4 @@ if f["ready"]:
 | 1.1 | 0.10.3 | Works without a key on the same machine. Network access over HTTPS with discovery (UDP 47880), pairing (`/pair`) or the share key. New: `/content`. |
 | 1.1 | 0.10.5 | Apps are network clients of a share: approved, listed and removed with the machines, per share. |
 | 1.1 | 0.10.7 | Invites: apps announce themselves (`VAULT-APP` on UDP 47880) and collect their invite with `/invite`. |
+| 1.2 | 0.10.9 | Access per share with an app code (`/redeem`), an invite or the share key. Asking for access (`/pair`) is gone: access is always given by the operator, for one share. |
