@@ -25,7 +25,7 @@ Call `http://127.0.0.1:47800/api/v1/…`. That's all.
 curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
 ```
 
-- **Name your app.** Send `X-App-Name: <your app>`; Vault shows that name under *This machine → Integrations*, so the operator can see who uses the API.
+- **Name your app.** Send `X-App-Name: <your app>`. Vault lists your app with the machines of each share it uses, so the operator can see who uses the API.
 - **Port.** If 47800 is taken, Vault uses the next free port, up to 47819. The current port is always in `api.json` in Vault's data folder:
   - macOS: `~/Library/Application Support/ShowSync/data/api.json`
   - Windows: `%APPDATA%\ShowSync\data\api.json`
@@ -42,7 +42,7 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
      "api": "1.1", "port": 47880, "fingerprint": "96f4942c…" }
    ```
 
-   You can also enter the address by hand: Vault shows it under *This machine → Integrations*.
+   You can also enter the address by hand: Vault shows its addresses under *This machine → Integrations*.
 2. **Connect over HTTPS** to `https://<address>:47880/api/v1/…`. Each Vault machine has its own certificate, not issued by a public authority.
    - Check its SHA-256 fingerprint against the one from discovery and pin it, instead of accepting any certificate.
    - With curl, `-k` skips the check; fine for testing only.
@@ -56,10 +56,11 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
    ```
 
    - Show the `code` in your app.
-   - In Vault the operator sees "Resolume Arena wants access" with the same code and the address, and clicks **Allow** (or Deny).
+   - To Vault your app is a network client of a share, just like a machine. Your request appears under **Requests** in the *Machines* tab of the shares, with the same code and the address. A host, admin or moderator clicks **Approve** (or Reject). The approval gives access to **that share**.
+   - Access to more shares: an approved app appears under **Nearby** in the other shares, where it can be added.
    - Poll `GET /api/v1/pair/{request}` every second or two. On approval the answer contains your key, **once**: `{"status":"approved","key":"vlt_…"}`. Store it.
    - From then on send it with every request: `Authorization: Bearer vlt_…`.
-   - The operator can remove the access again in Vault.
+   - The app is listed under **Apps** in the share's machine list, and the operator can remove it there.
 
    **b. Use the share key.** An app that has the share's network key (the key machines join with) can send it as `Authorization: Bearer <share key>`. It then sees that one share, like an extra machine. No approval is needed: whoever has the share key may join the share anyway.
 
@@ -261,3 +262,4 @@ if f["ready"]:
 |---|---|---|
 | 1.0 | 0.10.1 | First version: info, shares, files (with wait), versions, machines, holds, events. |
 | 1.1 | 0.10.3 | Works without a key on the same machine. Network access over HTTPS with discovery (UDP 47880), pairing (`/pair`) or the share key. New: `/content`. |
+| 1.1 | 0.10.5 | Apps are network clients of a share: approved, listed and removed with the machines, per share. |
