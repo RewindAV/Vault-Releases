@@ -9,37 +9,71 @@ Vault keeps show files (presentations, video, audio, fonts) identical on every m
 
 The API follows these rules:
 
-- **Local only.** It listens on `127.0.0.1` and is never reachable from the network.
+- **On the same machine it works right away.** No key, no setup.
+- **From another machine it uses HTTPS, plus a one-time approval or the share key.** Show files are confidential, so the API is never open to whoever happens to be on the same network.
 - **Read-only, apart from holds.** It never changes, adds or deletes files.
 
 ---
 
 ## Getting started
 
-1. **Create a key.** In Vault go to **This machine → Integrations**, type a name (for example "Media player") and click **Add integration**. Copy the key (`vlt_…`); it is shown only once. You can revoke it there at any time.
-2. **Find the port.** It is `47800`. If that port is taken, Vault uses the next free one, up to 47819. The current port is always in `api.json` in Vault's data folder:
-   - macOS: `~/Library/Application Support/ShowSync/data/api.json`
-   - Windows: `%APPDATA%\ShowSync\data\api.json`
+### An app on the same machine as Vault
 
-   The folder keeps its old name so that existing installations keep their settings. The file looks like this:
-
-   ```json
-   { "port": 47800, "url": "http://127.0.0.1:47800/api/v1/", "version": "1.0" }
-   ```
-3. **Call the API.** Send the key with every request:
+Call `http://127.0.0.1:47800/api/v1/…`. That's all.
 
 ```bash
-curl -H "Authorization: Bearer vlt_yourkey" http://127.0.0.1:47800/api/v1/info
+curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
 ```
 
+- **Name your app.** Send `X-App-Name: <your app>`; Vault shows that name under *This machine → Integrations*, so the operator can see who uses the API.
+- **Port.** If 47800 is taken, Vault uses the next free port, up to 47819. The current port is always in `api.json` in Vault's data folder:
+  - macOS: `~/Library/Application Support/ShowSync/data/api.json`
+  - Windows: `%APPDATA%\ShowSync\data\api.json`
+
+  The folder keeps its old name so that existing installations keep their settings.
+- **Not from web pages.** Requests from a web page in a browser (they carry an `Origin` header) are refused without a key. A random website must not be able to read show files through the visitor's browser. A web-based player pairs like a remote app (below).
+
+### An app on another machine
+
+1. **Find Vault.** Send the UDP broadcast `VAULT?` to port **47880**. Every Vault machine on the network answers:
+
+   ```json
+   { "app": "Vault", "id": "T7YAU4U7MMAK", "name": "Host Jip", "version": "0.10.3",
+     "api": "1.1", "port": 47880, "fingerprint": "96f4942c…" }
+   ```
+
+   You can also enter the address by hand: Vault shows it under *This machine → Integrations*.
+2. **Connect over HTTPS** to `https://<address>:47880/api/v1/…`. Each Vault machine has its own certificate, not issued by a public authority.
+   - Check its SHA-256 fingerprint against the one from discovery and pin it, instead of accepting any certificate.
+   - With curl, `-k` skips the check; fine for testing only.
+3. **Get access** in one of two ways.
+
+   **a. Ask for access (pairing).** No key needed beforehand.
+
+   ```bash
+   curl -k -X POST https://192.168.1.10:47880/api/v1/pair -d '{"app":"Resolume Arena"}'
+   # → {"request":"98532b5c…","code":"062411","status":"pending"}
+   ```
+
+   - Show the `code` in your app.
+   - In Vault the operator sees "Resolume Arena wants access" with the same code and the address, and clicks **Allow** (or Deny).
+   - Poll `GET /api/v1/pair/{request}` every second or two. On approval the answer contains your key, **once**: `{"status":"approved","key":"vlt_…"}`. Store it.
+   - From then on send it with every request: `Authorization: Bearer vlt_…`.
+   - The operator can remove the access again in Vault.
+
+   **b. Use the share key.** An app that has the share's network key (the key machines join with) can send it as `Authorization: Bearer <share key>`. It then sees that one share, like an extra machine. No approval is needed: whoever has the share key may join the share anyway.
+
+**Limits**
+- At most 10 open access requests, and 2 per address.
+- 20 failed attempts per minute per address cause a pause of one minute (HTTP `429`).
+
 **Requests and responses**
-- Every response is JSON.
-- Use `127.0.0.1` or `localhost` as host. Other host names are refused, to protect against DNS rebinding.
-- CORS is open (`*`), so a web-based player can call the API from a browser. The key is the protection, not cookies.
+- Every response is JSON, except `/content`.
+- With a key, CORS is open (`*`), so browser-based players can work.
 
 **Errors**
 - Errors have the shape `{"error": {"code": "...", "message": "..."}}`.
-- They use these HTTP statuses: `400` bad request, `401` no or unknown key, `403` wrong host, `404` not found, `405` wrong method, `429` too many holds.
+- They use these HTTP statuses: `400` bad request, `401` no access, `403` wrong host, `404` not found, `405` wrong method, `429` too many.
 
 ---
 
@@ -73,8 +107,9 @@ The two booleans mean:
 ## Endpoints
 
 ### `GET /api/v1/info`
+Open: needs no access, also over the network.
 ```json
-{ "app": "Vault", "version": "0.10.1", "api": "1.0",
+{ "app": "Vault", "version": "0.10.3", "api": "1.1",
   "machine": { "id": "GHYICYMOJVEC", "name": "PPT 2" } }
 ```
 
@@ -119,6 +154,17 @@ curl -H "Authorization: Bearer $KEY" \
   "http://127.0.0.1:47800/api/v1/shares/fa0f89ca3b0f/file?path=Opening.pptx&wait=latest&timeout=60"
 ```
 
+### `GET /api/v1/shares/{share}/content?path=…`
+The file itself, for apps on other machines that cannot read `localPath`.
+- Supports `Range` requests, so players can seek or resume a download.
+- Its `ETag` is the `rev`.
+- You only get a complete version (`ready`); never a half-synced file.
+
+```bash
+curl -k -H "Authorization: Bearer vlt_…" -o Walk-in.mp4 \
+  "https://192.168.1.10:47880/api/v1/shares/fa0f89ca3b0f/content?path=Video/Walk-in.mp4"
+```
+
 ### `GET /api/v1/shares/{share}/versions?path=…`
 Older versions of a file, newest first. These include versions that lost a conflict (`label`: `"Conflict <machine>"`).
 ```json
@@ -150,7 +196,7 @@ Keep a file as it is on this machine, for example while it plays.
 Files that are open in PowerPoint or Keynote are protected automatically; holds are for players that do not lock their files.
 
 ### `GET /api/v1/holds`
-All active holds on this machine, from every integration.
+All active holds on this machine (with a share key: only those in that share). A hold made by an app on another machine protects the file **on this Vault machine**.
 
 ### `DELETE /api/v1/holds/{id}`
 End your own hold, for example when playback stops. Holds also end by themselves when `until` passes, and when the key is revoked.
@@ -174,7 +220,7 @@ A stream of changes as Server-Sent Events (`text/event-stream`). `share` is opti
 ```js
 // Browser or Node (with an EventSource that supports headers, e.g. the "eventsource" package)
 const es = new EventSource("http://127.0.0.1:47800/api/v1/events", {
-  headers: { Authorization: "Bearer " + KEY } });
+  headers: { "X-App-Name": "My Player" } });   // from another machine: https://<address>:47880 + Authorization
 es.addEventListener("file.ready", e => {
   const { share, file } = JSON.parse(e.data);
   console.log("ready:", file.path, "from", file.changedBy?.name);
@@ -182,9 +228,9 @@ es.addEventListener("file.ready", e => {
 ```
 
 ```python
-# Python: play only complete, current files, and hold them while playing
-import json, requests
-API = "http://127.0.0.1:47800/api/v1"; H = {"Authorization": "Bearer vlt_yourkey"}
+# Python, on the same machine as Vault: play only complete, current files, and hold them while playing
+import requests
+API = "http://127.0.0.1:47800/api/v1"; H = {"X-App-Name": "My Player"}
 share = requests.get(f"{API}/shares", headers=H).json()[0]["id"]
 f = requests.get(f"{API}/shares/{share}/file", params={"path": "Walk-in.mp4", "wait": "latest"}, headers=H).json()
 if f["ready"]:
@@ -214,3 +260,4 @@ if f["ready"]:
 | API | Vault | Change |
 |---|---|---|
 | 1.0 | 0.10.1 | First version: info, shares, files (with wait), versions, machines, holds, events. |
+| 1.1 | 0.10.3 | Works without a key on the same machine. Network access over HTTPS with discovery (UDP 47880), pairing (`/pair`) or the share key. New: `/content`. |
