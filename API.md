@@ -46,7 +46,7 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
 2. **Connect over HTTPS** to `https://<address>:47880/api/v1/…`. Each Vault machine has its own certificate, not issued by a public authority.
    - Check its SHA-256 fingerprint against the one from discovery and pin it, instead of accepting any certificate.
    - With curl, `-k` skips the check; fine for testing only.
-3. **Get access** in one of two ways.
+3. **Get access** in one of three ways.
 
    **a. Ask for access (pairing).** No key needed beforehand.
 
@@ -62,7 +62,19 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
    - From then on send it with every request: `Authorization: Bearer vlt_…`.
    - The app is listed under **Apps** in the share's machine list, and the operator can remove it there.
 
-   **b. Use the share key.** An app that has the share's network key (the key machines join with) can send it as `Authorization: Bearer <share key>`. It then sees that one share, like an extra machine. No approval is needed: whoever has the share key may join the share anyway.
+   **b. Be invited.** Your app announces itself, and Vault invites it like a machine.
+   - Make an ed25519 key pair once and keep it, plus a stable id for your app.
+   - Every few seconds, send a UDP packet to port 47880 (broadcast, or directly to a Vault machine):
+     `VAULT-APP {"id":"my-app-1","name":"Media Server","pub":"<base64 ed25519 public key>"}`
+   - Your app then appears under **Nearby** in the *Machines* tab of each share, with **Invite**. The first key announced for an id stays tied to it.
+   - Meanwhile, every few seconds, collect the invite: `POST /api/v1/invite` with `{"id":"my-app-1","ts":<unix ms>,"sig":"<base64 signature of vault-invite:my-app-1:<ts>>"}`.
+   - The answer is one of:
+     - `{"status":"waiting"}`: no invite yet;
+     - `{"status":"approved","key":"vlt_…"}`: your key, once;
+     - `{"status":"added"}`: you were invited into another share; keep using your key.
+   - The signature proves the request comes from the app that announced itself, so another machine cannot collect the invite.
+
+   **c. Use the share key.** An app that has the share's network key (the key machines join with) can send it as `Authorization: Bearer <share key>`. It then sees that one share, like an extra machine. No approval is needed: whoever has the share key may join the share anyway.
 
 **Limits**
 - At most 10 open access requests, and 2 per address.
@@ -263,3 +275,4 @@ if f["ready"]:
 | 1.0 | 0.10.1 | First version: info, shares, files (with wait), versions, machines, holds, events. |
 | 1.1 | 0.10.3 | Works without a key on the same machine. Network access over HTTPS with discovery (UDP 47880), pairing (`/pair`) or the share key. New: `/content`. |
 | 1.1 | 0.10.5 | Apps are network clients of a share: approved, listed and removed with the machines, per share. |
+| 1.1 | 0.10.7 | Invites: apps announce themselves (`VAULT-APP` on UDP 47880) and collect their invite with `/invite`. |
