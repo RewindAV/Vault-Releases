@@ -39,41 +39,61 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
 
    ```json
    { "app": "Vault", "id": "T7YAU4U7MMAK", "name": "Host Jip", "version": "0.10.3",
-     "api": "1.1", "port": 47880, "fingerprint": "96f4942c…" }
+     "api": "1.4", "port": 47880, "fingerprint": "96f4942c…" }
    ```
 
    You can also enter the address by hand: Vault shows its addresses under *This machine → Integrations*.
-2. **Connect over HTTPS** to `https://<address>:47880/api/v1/…`. Each Vault machine has its own certificate, not issued by a public authority.
-   - Check its SHA-256 fingerprint against the one from discovery and pin it, instead of accepting any certificate.
-   - With curl, `-k` skips the check; fine for testing only.
+2. **Connect over HTTPS** to `https://<address>:47880/api/v1/…`. Each Vault machine has its own certificate, not issued by a public authority, so your app does not need to bring one.
+   - Accept the certificate the machine shows, and take the **SHA-256 fingerprint** of it (of the certificate's DER bytes, as lower-case hex). It must equal the `fingerprint` from discovery.
+   - That fingerprint goes into every proof below. Whether the machine is a real Vault is shown by its answers, not by the certificate: each answer carries a proof only a Vault of your share can make (step 4).
 3. **Get access** in one of three ways. Each gives access to **one share**: the one the code, invite or key belongs to.
 
    An app is a client of the share like a machine: it is in the share's signed member list. Your key therefore works on **every** Vault machine of the share. If the machine you use goes away, continue on another one (find it with `VAULT?`). The key stays the same.
 
-   **a. App code.** The operator clicks **App code** in the *Machines* tab of a share; Vault shows six digits. The code is valid for 10 minutes and can be used once.
+   Over the network a code or key is **never sent as such**: only a proof of it, made for the certificate of that one machine. A machine in between that shows its own certificate gets a proof it cannot use anywhere, and cannot read the code or key from it.
 
-   ```bash
-   curl -k -X POST https://192.168.1.10:47880/api/v1/redeem -d '{"code":"596231","app":"Resolume Arena"}'
-   # → {"key":"vlt_…","share":{"id":"fa0f89ca3b0f","name":"Breakout 1"}}
-   ```
-
-   - Store the key and send it with every request: `Authorization: Bearer vlt_…`.
-   - Wrong codes count toward the attempt limit. After many wrong codes from anywhere, Vault cancels all open codes, so guessing does not pay.
+   **a. App code.** The operator clicks **App code** in the *Machines* tab of a share; Vault shows a code like `K7Q3-M9XD-P2WA`. It is valid for 10 minutes and can be used once.
+   - Read the code as Vault does: upper case, without spaces and dashes; `O` counts as `0`, `I` and `L` as `1`.
+   - Send `POST /api/v1/redeem` with `{"proof": HMAC-SHA256(code, "vault-redeem|1|" + fingerprint) as hex, "app": "Resolume Arena"}`.
+   - The answer is `{"key":"vlt_…","share":{"id":"fa0f89ca3b0f","name":"Breakout 1"}}`, with the header `X-Vault-Proof` = HMAC-SHA256(code, `"vault-redeem-server|1|" + fingerprint`) as hex. Check it: without it the key does not come from the real Vault.
+   - Store the key. A code sent as such over the network is refused (`400 sign_requests`).
+   - Wrong codes count toward the attempt limit. After many wrong codes from anywhere, Vault cancels all open codes.
 
    **b. Be invited.** Your app announces itself, and Vault invites it into a share like a machine.
    - Make an ed25519 key pair once and keep it. Your app's id is made from the public key:
      `"app-"` + the first 8 bytes of SHA-256(raw 32-byte public key), as hex (for example `app-3f9a0c…`, 20 characters). Nobody can use your id without your key.
    - Every few seconds, send a UDP packet to port 47880 (broadcast, or directly to a Vault machine):
      `VAULT-APP {"name":"Media Server","pub":"<base64 ed25519 public key>"}` (an `id` in the packet is ignored).
-   - Your app then appears under **Nearby** in the *Machines* tab of each share, with **Invite**. The invite is for that one share.
-   - Meanwhile, every few seconds, collect the invite: `POST /api/v1/invite` with `{"id":"app-…","ts":<unix ms>,"sig":"<base64 signature of vault-invite:app-…:<ts>>"}`.
+   - Your app then appears under **Nearby** in the *Machines* tab of each share, with **Invite**. The invite is for that one share. An app that announces the name of an app the share already has, with another key, is shown as not that app and cannot be invited.
+   - Meanwhile, every few seconds, collect the invite: `POST /api/v1/invite` with `{"id":"app-…","ts":<unix ms>,"sig":"<base64 signature of vault-invite:app-…:<ts>:<fingerprint>>"}`. The fingerprint in the signature means a machine in between cannot pass your request on and collect the key.
    - The answer is one of:
      - `{"status":"waiting"}`: no invite yet;
      - `{"status":"approved","key":"vlt_…"}`: your key, once;
      - `{"status":"added"}`: you were invited into another share; keep using your key.
-   - The signature proves the request comes from the app that announced itself, so another machine cannot collect the invite.
 
-   **c. Use the share key.** An app that has the share's network key (the key machines join with) can send it as `Authorization: Bearer <share key>`. It then sees that one share, like an extra machine. No approval is needed: whoever has the share key may join the share anyway.
+   **c. The share key.** An app that has the share's network key (the key machines join with) can use it as its key. It then sees that one share, like an extra machine. No approval is needed: whoever has the share key may join the share anyway.
+4. **Sign every request.** With your key `K` (an app key or the share key):
+
+   ```text
+   S   = hex(SHA-256(K))
+   kid = first 16 characters of hex(SHA-256("vault-kid|" + S))
+   ts  = current time, unix seconds (Vault accepts 5 minutes difference)
+   sig = hex(HMAC-SHA256(S, "vault-api|1|" + fingerprint + "|" + ts + "|" + METHOD + " " + path-and-query))
+   Authorization: Vault-Sign kid=<kid>, ts=<ts>, sig=<sig>
+   ```
+
+   - `path-and-query` is exactly as sent, for example `/api/v1/shares/fa0f89ca3b0f/content?path=Video%2FWalk-in.mp4`.
+   - Every answer that is not an error carries `X-Vault-Proof` = hex(HMAC-SHA256(S, `"vault-api-server|1|" + fingerprint + "|" + ts`)), with the `ts` of your request. **Check it** and stop if it is missing or wrong. Only a Vault machine of your share can make it, so a machine pretending to be Vault cannot feed your player other files.
+   - The cost is one HMAC per request; downloads and event streams run at full speed.
+   - `Authorization: Bearer …` is refused over the network (`401 sign_requests`): a key never travels.
+   - **Reference client:** [`vault-sign.py`](vault-sign.py) (Python standard library only) does all of the above and can be used as a command line tool:
+
+     ```bash
+     python3 vault-sign.py --fingerprint https://192.168.1.10:47880
+     python3 vault-sign.py --redeem K7Q3-M9XD-P2WA --app "Resolume Arena" https://192.168.1.10:47880
+     python3 vault-sign.py --key vlt_… GET https://192.168.1.10:47880/api/v1/shares
+     python3 vault-sign.py --key vlt_… -o Walk-in.mp4 GET "https://192.168.1.10:47880/api/v1/shares/fa0f89ca3b0f/content?path=Video/Walk-in.mp4"
+     ```
 
 **Limits**
 - 20 failed attempts per minute per address cause a pause of one minute (HTTP `429`).
@@ -84,7 +104,7 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
 
 **Requests and responses**
 - Every response is JSON, except `/content`.
-- With a key, CORS is open (`*`), so browser-based players can work.
+- With a key, CORS is open (`*`), so browser-based players can work (`X-Vault-Proof` is readable by the page).
 
 **Errors**
 - Errors have the shape `{"error": {"code": "...", "message": "..."}}`.
@@ -165,8 +185,7 @@ To wait for a file, add `wait`. The request then returns as soon as the conditio
 - `wait=latest`: return when the file is ready **and** the newest version.
 
 ```bash
-curl -H "Authorization: Bearer $KEY" \
-  "http://127.0.0.1:47800/api/v1/shares/fa0f89ca3b0f/file?path=Opening.pptx&wait=latest&timeout=60"
+curl "http://127.0.0.1:47800/api/v1/shares/fa0f89ca3b0f/file?path=Opening.pptx&wait=latest&timeout=60"
 ```
 
 ### `GET /api/v1/shares/{share}/content?path=…`
@@ -176,8 +195,8 @@ The file itself, for apps on other machines that cannot read `localPath`.
 - You only get a complete version (`ready`); never a half-synced file.
 
 ```bash
-curl -k -H "Authorization: Bearer vlt_…" -o Walk-in.mp4 \
-  "https://192.168.1.10:47880/api/v1/shares/fa0f89ca3b0f/content?path=Video/Walk-in.mp4"
+python3 vault-sign.py --key vlt_… -o Walk-in.mp4 \
+  GET "https://192.168.1.10:47880/api/v1/shares/fa0f89ca3b0f/content?path=Video/Walk-in.mp4"
 ```
 
 ### `GET /api/v1/shares/{share}/versions?path=…`
@@ -280,6 +299,7 @@ if f["ready"]:
 | 1.1 | 0.10.3 | Works without a key on the same machine. Network access over HTTPS with discovery (UDP 47880), pairing (`/pair`) or the share key. New: `/content`. |
 | 1.1 | 0.10.5 | Apps are network clients of a share: approved, listed and removed with the machines, per share. |
 | 1.1 | 0.10.7 | Invites: apps announce themselves (`VAULT-APP` on UDP 47880) and collect their invite with `/invite`. |
+| 1.4 | 0.10.20 | **Breaking for apps on other machines.** Over the network a key or code is never sent: requests are signed (`Authorization: Vault-Sign …`) with a proof that names the machine's certificate, and Vault proves back in `X-Vault-Proof`. App codes are 12 characters (`XXXX-XXXX-XXXX`) and redeemed with a proof. Invite signatures include the fingerprint. `Bearer` works only on 127.0.0.1. Reference client `vault-sign.py`. |
 | 1.3 | 0.10.13 | Hardening. An announced app's id is made from its public key (the `id` in the packet is ignored). Network API and discovery answer only nearby addresses. Limits on connections, open event streams and waits, header size and slow clients. Event streams share one file list per second. |
 | 1.2 | 0.10.12 | Apps are in the share's signed member list: one key works on every machine of the share, and adding or removing an app reaches every machine. |
 | 1.2 | 0.10.11 | Removing an app takes effect at once: its open event streams end (`share.removed`, `access.ended`) and its holds in that share end. |
