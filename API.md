@@ -10,7 +10,7 @@ Vault keeps show files (presentations, video, audio, fonts) identical on every m
 The API follows these rules:
 
 - **On the same machine it works right away.** No key, no setup.
-- **From another machine it uses HTTPS, plus a one-time approval or the share key.** Show files are confidential, so the API is never open to whoever happens to be on the same network.
+- **From another machine it uses HTTPS, plus an invite code or an invite.** Show files are confidential, so the API is never open to whoever happens to be on the same network.
 - **Read-only, apart from holds.** It never changes, adds or deletes files.
 
 ---
@@ -39,7 +39,7 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
 
    ```json
    { "app": "Vault", "id": "T7YAU4U7MMAK", "name": "Host Jip", "version": "0.10.3",
-     "api": "1.4", "port": 47880, "fingerprint": "96f4942c…" }
+     "api": "1.5", "port": 47880, "fingerprint": "96f4942c…" }
    ```
 
    You can also enter the address by hand: Vault shows its addresses under *This machine → Integrations*.
@@ -52,7 +52,7 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
 
    Over the network a code or key is **never sent as such**: only a proof of it, made for the certificate of that one machine. A machine in between that shows its own certificate gets a proof it cannot use anywhere, and cannot read the code or key from it.
 
-   **a. App code.** The operator clicks **App code** in the *Machines* tab of a share; Vault shows a code like `K7Q3-M9XD-P2WA`. It is valid for 10 minutes and can be used once.
+   **a. Invite code.** The operator clicks **Invite code** in the *Machines* tab of a share; Vault shows a code like `K7Q3-M9XD-P2WA`. It is valid for 10 minutes and can be used once. The same code also lets a Vault machine join; whichever uses it first.
    - Read the code as Vault does: upper case, without spaces and dashes; `O` counts as `0`, `I` and `L` as `1`.
    - Send `POST /api/v1/redeem` with `{"proof": HMAC-SHA256(code, "vault-redeem|1|" + fingerprint) as hex, "app": "Resolume Arena"}`.
    - The answer is `{"key":"vlt_…","share":{"id":"fa0f89ca3b0f","name":"Breakout 1"}}`, with the header `X-Vault-Proof` = HMAC-SHA256(code, `"vault-redeem-server|1|" + fingerprint`) as hex. Check it: without it the key does not come from the real Vault.
@@ -71,8 +71,8 @@ curl -H "X-App-Name: My Player" http://127.0.0.1:47800/api/v1/shares
      - `{"status":"approved","key":"vlt_…"}`: your key, once;
      - `{"status":"added"}`: you were invited into another share; keep using your key.
 
-   **c. The share key.** An app that has the share's network key (the key machines join with) can use it as its key. It then sees that one share, like an extra machine. No approval is needed: whoever has the share key may join the share anyway.
-4. **Sign every request.** With your key `K` (an app key or the share key):
+   The share's network key is not an app key: since API 1.5 Vault refuses it. An app always has its own key, which the operator sees in the *Machines* tab and can remove.
+4. **Sign every request.** With your key `K`:
 
    ```text
    S   = hex(SHA-256(K))
@@ -230,7 +230,7 @@ Keep a file as it is on this machine, for example while it plays.
 Files that are open in PowerPoint or Keynote are protected automatically; holds are for players that do not lock their files.
 
 ### `GET /api/v1/holds`
-All active holds on this machine (with a share key: only those in that share). A hold made by an app on another machine protects the file **on this Vault machine**.
+All active holds in the shares your key may see. A hold made by an app on another machine protects the file **on this Vault machine**.
 
 ### `DELETE /api/v1/holds/{id}`
 End your own hold, for example when playback stops. Holds also end by themselves when `until` passes, and when the key is revoked.
@@ -299,6 +299,7 @@ if f["ready"]:
 | 1.1 | 0.10.3 | Works without a key on the same machine. Network access over HTTPS with discovery (UDP 47880), pairing (`/pair`) or the share key. New: `/content`. |
 | 1.1 | 0.10.5 | Apps are network clients of a share: approved, listed and removed with the machines, per share. |
 | 1.1 | 0.10.7 | Invites: apps announce themselves (`VAULT-APP` on UDP 47880) and collect their invite with `/invite`. |
+| 1.5 | 0.10.24 | **Breaking for apps that used the share's network key.** Vault refuses it; use an invite code or an invite instead. *App code* is now *Invite code*: the same code works for an app (`/redeem`, unchanged) and for a Vault machine. |
 | 1.4 | 0.10.20 | **Breaking for apps on other machines.** Over the network a key or code is never sent: requests are signed (`Authorization: Vault-Sign …`) with a proof that names the machine's certificate, and Vault proves back in `X-Vault-Proof`. App codes are 12 characters (`XXXX-XXXX-XXXX`) and redeemed with a proof. Invite signatures include the fingerprint. `Bearer` works only on 127.0.0.1. Reference client `vault-sign.py`. |
 | 1.3 | 0.10.13 | Hardening. An announced app's id is made from its public key (the `id` in the packet is ignored). Network API and discovery answer only nearby addresses. Limits on connections, open event streams and waits, header size and slow clients. Event streams share one file list per second. |
 | 1.2 | 0.10.12 | Apps are in the share's signed member list: one key works on every machine of the share, and adding or removing an app reaches every machine. |
