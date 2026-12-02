@@ -65,7 +65,7 @@ def main():
         print(fp)
         return
 
-    if a.redeem:  # app code: send a proof of the code, never the code
+    if a.redeem:  # invite code: send a proof of the code, never the code
         code = norm_code(a.redeem)
         body = json.dumps({"proof": hm(code, "vault-redeem|1|" + fp), "app": a.app})
         c.request("POST", "/api/v1/redeem", body, {"Content-Type": "application/json"})
